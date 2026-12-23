@@ -282,9 +282,7 @@ DROW    equ     3               ; the drives' rows (the heading above)
 IROW    equ     DROW + NDRV + 1 ; the other items, after a blank row (rows: m_rows)
 DCOL    equ     11              ; a drive's image name
 
-menu:   ld      a,#E0           ; the mode now: a change resets on the way out
-        call    cfg_rd
-        and     1
+menu:   call    m_state         ; the mode now: a change resets on the way out
         ld      (SMODE),a
         xor     a
         ld      (MCUR),a
@@ -365,15 +363,12 @@ menu:   ld      a,#E0           ; the mode now: a change resets on the way out
         jp      z,.set
         dec     a
         jp      z,.wifi
-.back:  ld      a,#E0           ; back; another mode: reset into it
-        call    cfg_rd
-        ld      e,a
-        and     1
+.back:  call    m_state         ; back; another mode: reset into it
         ld      hl,SMODE
         cp      (hl)
         ret     z
-        ld      a,e
-        and     #1F
+        ld      a,#E0
+        call    cfg_rd
         or      #80
         ld      e,a
         ld      a,#E0
@@ -414,11 +409,18 @@ menu:   ld      a,#E0           ; the mode now: a change resets on the way out
         call    draw
         call    m_bar
         jr      .send
-.mode:  ld      a,#E0
+.mode:  ld      a,#E0           ; esxDOS -> TR-DOS -> OFF (bit 5) -> esxDOS
         call    cfg_rd
-        xor     1
-        and     #1F
         ld      e,a
+        and     #5E
+        bit     5,e
+        jr      nz,.ms
+        bit     0,e
+        jr      z,.mt
+        or      #20
+        jr      .ms
+.mt:    inc     a
+.ms:    ld      e,a
         ld      a,#E0
         call    cfg_wr
         call    draw
@@ -454,6 +456,20 @@ menu:   ld      a,#E0           ; the mode now: a change resets on the way out
 .jn:    call    joy_next
         call    draw
         jp      .paint
+
+; m_state: A = what needs a reset when changed: the mode (#E0 bits 5 and 0)
+; and the expansion bus (#0F bit 7)
+m_state:
+        ld      a,#0F
+        call    cfg_rd
+        and     #80
+        push    af
+        ld      a,#E0
+        call    cfg_rd
+        and     #21
+        pop     hl
+        or      h
+        ret
 
 m_hot:  db      "OMC", '1' & #DF, '2' & #DF, "KSWB"  ; hot keys of the items after the drives (as and #DF)
 ; the items' rows after IROW: three groups with a blank row between
@@ -512,8 +528,8 @@ draw:   ld      hl,0
         ld      (CUR_RC),hl
         ld      hl,msg_drives
         ld      a,(SMODE)
-        or      a
-        jr      nz,.dh
+        rrca
+        jr      c,.dh
         ld      hl,msg_drvesx
 .dh:    call    print
         ld      a,(C_DIR)
@@ -526,10 +542,12 @@ draw:   ld      hl,0
         call    print
         ld      hl,(IROW + 0) << 8 | VCOL
         ld      (CUR_RC),hl
-        ld      a,#E0
-        call    cfg_rd
-        and     1
+        call    m_state
+        ld      hl,msg_moff
+        bit     5,a
+        jr      nz,.m1
         ld      hl,msg_esx
+        bit     0,a
         jr      z,.m1
         ld      hl,msg_trdos
 .m1:    push    af
@@ -1468,6 +1486,7 @@ msg_items:  db  "M", 1, "ode", 13
             db  13, " ", 1, "Back to the program", 0
 msg_esx:    db  "esxDOS", 0
 msg_trdos:  db  "TR-DOS", 0
+msg_moff:   db  "OFF   ", 0
 msg_nochg:  db  "     ", 0
 msg_onexit: db  " exit", 0
 msg_512:    db  "512K", 0

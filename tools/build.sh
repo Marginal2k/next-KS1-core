@@ -15,7 +15,7 @@
 #
 # Flow and options follow the official zxnext-issue2.xise project
 # (xc6slx16-2-ftg256, XST opt Area/High + register balancing, MAP global
-# opt Speed, IOB packing for inputs and outputs, PAR effort high).
+# opt Speed, placement MAP_T (default 3: no timing errors here), IOB packing for inputs and outputs, PAR effort high).
 #
 set -euo pipefail
 
@@ -84,7 +84,7 @@ UCF_VARIANT="$ROOT/syn/ks1_$VARIANT.ucf"
 echo "== xst";      xst -intstyle xflow -ifn ks1.xst -ofn ks1_top.syr
 echo "== ngdbuild"; ngdbuild -intstyle xflow -dd _ngo -sd ../../rtl/board/next/ipcore -nt timestamp \
                        -uc ../../syn/ks1_common.ucf -uc "../../syn/ks1_$VARIANT.ucf" -p $PART ks1_top.ngc ks1_top.ngd
-echo "== map";      map -intstyle xflow -p $PART -w -logic_opt off -ol high -t 1 -xt 0 -register_duplication off \
+echo "== map";      map -intstyle xflow -p $PART -w -logic_opt off -ol high -t "${MAP_T:-3}" -xt 0 -register_duplication off \
                        -r 4 -global_opt speed -mt 2 -ir off -pr b -lc off -power off -detail -o ks1_top_map.ncd ks1_top.ngd ks1_top.pcf
 echo "== par";      par -intstyle xflow -w -ol high -mt 4 ks1_top_map.ncd ks1_top.ncd ks1_top.pcf
 echo "== trce";     trce -intstyle xflow -v 3 -s 2 -n 3 -fastpaths -xml ks1_top.twx ks1_top.ncd -o ks1_top.twr ks1_top.pcf

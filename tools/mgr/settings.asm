@@ -6,7 +6,7 @@
 ; and speeds stay), B / BREAK / SPACE back. Theme and font are the manager's
 ; own (LOOK, kept in ks1.cfg only): cfg_rd / cfg_wr take them as a register.
 
-NSET    equ     16              ; items of s_tab
+NSET    equ     17              ; items of s_tab
     IFNDEF EMU
 NSALL   equ     NSET + 1        ; and the clock (clock.asm)
     ELSE
@@ -196,7 +196,7 @@ settings:
         cp      #E0
         ld      a,c
         jr      nz,.nr
-        and     #1F             ; #E0: never the reset bit
+        and     #7F             ; #E0: never the reset bit
 .nr:    or      (hl)
         ld      c,a
         ld      a,e
@@ -477,14 +477,14 @@ s_bar:  ld      a,(STOPL)       ; SPOS = STOPL * (WIN - TLEN) / (NLINES - WIN)
         ret
 
 ; the list: items of s_tab (and the clock), #80 + n heading n, #FF blank
-s_lay:  db      #80, 0, 1, 2, #FF
-        db      #81, 3, 4, 5, 6, 7, 8, #FF
-        db      #82, 9, 10, 11, #FF
-        db      #83, 12, 13, #FF
+s_lay:  db      #80, 0, 1, 2, 3, #FF
+        db      #81, 4, 5, 6, 7, 8, 9, #FF
+        db      #82, 10, 11, 12, #FF
+        db      #83, 13, 14, #FF
     IFNDEF EMU
-        db      #84, 14, 15, NSET
+        db      #84, 15, 16, NSET
     ELSE
-        db      #84, 14, 15
+        db      #84, 15, 16
     ENDIF
 NLINES  equ     $ - s_lay
         db      #FD
@@ -544,9 +544,10 @@ s_find: inc     hl
 
 ; items: dw label, db register, mask, dw values (db count, count * (db value,
 ; dw text)), db the hot key (the inverted letter of the label)
-s_tab:  dw      sl_mode : db #E0, #04 : dw sv_mode : db 'O'
+s_tab:  dw      sl_mode : db #E0, #44 : dw sv_mode : db 'O'
         dw      sl_mem  : db #E0, #02 : dw sv_mem  : db 'M'
         dw      sl_cpu  : db #E0, #18 : dw sv_cpu  : db 'C'
+        dw      sl_bus  : db #0F, #80 : dw sv_bus  : db 'X'
         dw      sl_ay   : db #0E, #01 : dw sv_on1  : db 'Y'
         dw      sl_ts   : db #0E, #02 : dw sv_on2  : db 'T'
         dw      sl_ster : db #E1, #C0 : dw sv_ster : db 'E'
@@ -561,7 +562,8 @@ s_tab:  dw      sl_mode : db #E0, #04 : dw sv_mode : db 'O'
         dw      sl_thm  : db LOOK, #01 : dw sv_thm : db 'H'
         dw      sl_fnt  : db LOOK, #02 : dw sv_fnt : db 'N'
 
-sv_mode: db 2, #00 : dw st_esx  : db #04 : dw st_trd
+sv_mode: db 3, #00 : dw st_esx  : db #04 : dw st_trd  : db #40 : dw st_off
+sv_bus:  db 2, #00 : dw st_off  : db #80 : dw st_on
 sv_mem:  db 2, #00 : dw st_512  : db #02 : dw st_128
 sv_cpu:  db 3, #00 : dw st_35   : db #08 : dw st_7    : db #10 : dw st_14
 sv_ster: db 3, #00 : dw st_abc  : db #40 : dw st_acb  : db #80 : dw st_mono
@@ -577,6 +579,7 @@ sv_fnt:  db 2, #00 : dw st_rbnd : db #02 : dw st_ks1
 sl_mode: db "M", 1, "ode on start", 0
 sl_mem:  db 1, "Memory", 0
 sl_cpu:  db 1, "CPU on start", 0
+sl_bus:  db "E", 1, "xpansion bus", 0
 sl_ay:   db "A", 1, "Y", 0
 sl_ts:   db 1, "TurboSound (2 AY)", 0
 sl_ster: db "AY st", 1, "ereo", 0

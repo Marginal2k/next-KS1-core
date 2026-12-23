@@ -80,7 +80,9 @@ entity machine is
       g_gsram_bits         : natural range 4 to 5   := 5;     -- GS RAM: 5 = 1 MB, 4 = 512K
       g_mgr_page           : natural range 0 to 127 := 7;    -- 16K SRAM page of the manager ROM (mgr.rom)
       g_mgr_ram            : natural range 0 to 127 := 17;   -- 16K SRAM page of the manager RAM
-      g_boot_call          : boolean := true                 -- call the manager once after power-up (ks1.cfg)
+      g_boot_call          : boolean := true;                -- call the manager once after power-up (ks1.cfg)
+      g_ay_uart            : boolean := false;               -- the ESP UART on AY port A too
+      g_expbus             : boolean := true                 -- the expansion bus (#0F DEVOPTS2 bit 7 = on)
    );
    port
    (
@@ -525,12 +527,15 @@ architecture pentagon of machine is
    signal esp_do           : std_logic_vector(7 downto 0);
    signal esp_tx           : std_logic;
    signal esp_rx           : std_logic;
+   signal ay_pa_i          : std_logic_vector(7 downto 0);
    signal ay_pa_o          : std_logic_vector(7 downto 0);
    signal ay_pa_oe         : std_logic;
    signal audio_L          : unsigned(12 downto 0) := (others => '0');
 
    -- TR-DOS
    signal trdos_en         : std_logic := '0';       -- F7: esxDOS (0) / TR-DOS (1) mode, kept over resets
+   signal disk_off         : std_logic := '0';       -- mode OFF: no DivMMC, no Beta 128 (an external one can work)
+   signal cfg_boot_off     : std_logic := '0';       -- mode OFF at power-up
    -- configuration registers (ZX-Uno style #FC3B index / #FD3B data), kept over resets
    signal sel_fc3b, sel_fd3b : std_logic;
    signal cfg_do           : std_logic_vector(7 downto 0);
@@ -583,6 +588,19 @@ architecture pentagon of machine is
    signal rtc_cfg_ready    : std_logic;
    signal rtc_cfg_busy     : std_logic;
    signal cfg_store        : std_logic_vector(31 downto 0);
+   -- expansion bus
+   signal ext_en           : std_logic := '0';       -- on; changes between cpu cycles
+   signal ext_act          : std_logic;              -- on, and not in the manager
+   signal ext_rom          : std_logic;              -- a card replaces #0000-#3FFF (ROMCS)
+   signal ext_wait_n       : std_logic;              -- turbo: stretches the cycles of the cards
+   signal ext_cnt          : unsigned(4 downto 0) := (others => '0');
+   signal ext_nmi_d        : std_logic := '1';
+   signal io_int           : std_logic;              -- a port of the core itself
+   signal int_n            : std_logic;
+   signal cpu_halt_n       : std_logic;
+   signal ext_dos          : std_logic := '0';       -- the program runs in a card's ROM: a Beta 128 has #1F..#FF
+   signal dosx             : std_logic;              -- dos or ext_dos
+
    signal dis_ay, dis_ts, dis_7ffd, dis_sd, dis_ulap, dis_covox : std_logic;
    signal dis_gs, dis_saa, dis_mouse, dis_kemp, dis_zc : std_logic;
    signal mem128           : std_logic := '0';       -- F6: 512K (0) / 128K only (1), kept over resets
@@ -849,7 +867,8 @@ begin
       end if;
    end process;
 
-   cpu_wait_n <= '0' when cpu_speed = "10" and cpu_mreq_n = '0' and cpu_rd_n = '0' and m1_waited = '0' else '1';
+   cpu_wait_n <= '0' when (cpu_speed = "10" and cpu_mreq_n = '0' and cpu_rd_n = '0' and m1_waited = '0')
+                          or ext_wait_n = '0' or (i_BUS_WAIT_n = '0' and ext_act = '1') else '1';
 
    -- F8 (PS/2, or M1 + 8 on the membrane): 3.5 -> 7 -> 14 -> 3.5 MHz
 
@@ -886,7 +905,7 @@ begin
       CEN_p       => cpu_cen_p,
       CEN_n       => cpu_cen_n,
       WAIT_n      => cpu_wait_n,
-      INT_n       => cpu_int_n,
+      INT_n       => int_n,
       NMI_n       => cpu_nmi_n,
       BUSRQ_n     => '1',
       M1_n        => cpu_m1_n,
@@ -895,7 +914,7 @@ begin
       RD_n        => cpu_rd_n,
       WR_n        => cpu_wr_n,
       RFSH_n      => cpu_rfsh_n,
-      HALT_n      => open,
+      HALT_n      => cpu_halt_n,
       BUSAK_n     => open,
       OUT0        => '0',
       A           => cpu_a,
@@ -933,7 +952,8 @@ begin
 
    -- data bus to the cpu: memory (latched from SRAM), i/o, #FF on INT ack
 
-   cpu_di <= i_RAM_A_DI when cpu_mreq_n = '0' and rd_pipe(2) = '1' else
+   cpu_di <= i_BUS_DI when cpu_mreq_n = '0' and ext_rom = '1' else
+             i_RAM_A_DI when cpu_mreq_n = '0' and rd_pipe(2) = '1' else
              mem_di when cpu_mreq_n = '0' else
              io_di  when cpu_iorq_n = '0' and cpu_m1_n = '1' else
              (others => '1');
@@ -1066,16 +1086,16 @@ begin
    io_rd <= '1' when cpu_iorq_n = '0' and cpu_m1_n = '1' and cpu_rd_n = '0' else '0';
    io_wr <= '1' when cpu_iorq_n = '0' and cpu_m1_n = '1' and cpu_wr_n = '0' else '0';
 
-   sel_fe   <= not cpu_a(0);                                                            -- #FE
+   sel_fe   <= not cpu_a(0) and not (ext_act and i_BUS_IORQULA_n);                                                  -- #FE
    sel_7ffd <= '1' when cpu_a(15) = '0' and cpu_a(1) = '0' and dis_7ffd = '0' else '0';   -- #7FFD
    sel_fffd <= '1' when cpu_a(15 downto 14) = "11" and cpu_a(1) = '0' and dis_ay = '0' else '0';  -- #FFFD
    sel_bffd <= '1' when cpu_a(15 downto 14) = "10" and cpu_a(1) = '0' and dis_ay = '0' else '0';  -- #BFFD
-   sel_kemp <= '1' when cpu_a(7 downto 5) = "000" and cpu_a(0) = '1' and dos = '0' and dis_kemp = '0' else '0';  -- #1F
-   sel_kemp2 <= '1' when cpu_a(7 downto 0) = X"37" and dos = '0' and dis_kemp = '0' else '0';  -- #37 Kempston 2
+   sel_kemp <= '1' when cpu_a(7 downto 5) = "000" and cpu_a(0) = '1' and dosx = '0' and dis_kemp = '0' else '0';  -- #1F
+   sel_kemp2 <= '1' when cpu_a(7 downto 0) = X"37" and dosx = '0' and dis_kemp = '0' else '0';  -- #37 Kempston 2
    sel_wd   <= '1' when cpu_a(4 downto 0) = "11111" and dos = '1' else '0';             -- WD #1F..#7F, Beta #FF
-   sel_e3   <= '1' when cpu_a(7 downto 0) = X"E3" else '0';                             -- DivMMC control
-   sel_e7   <= '1' when cpu_a(7 downto 0) = X"E7" and dis_sd = '0' else '0';            -- SPI card select
-   sel_eb   <= '1' when cpu_a(7 downto 0) = X"EB" and dis_sd = '0' else '0';            -- SPI data
+   sel_e3   <= '1' when cpu_a(7 downto 0) = X"E3" and disk_off = '0' else '0';             -- DivMMC control
+   sel_e7   <= '1' when cpu_a(7 downto 0) = X"E7" and dis_sd = '0' and disk_off = '0' else '0';            -- SPI card select
+   sel_eb   <= '1' when cpu_a(7 downto 0) = X"EB" and dis_sd = '0' and disk_off = '0' else '0';            -- SPI data
    sel_57   <= '1' when cpu_a(7 downto 0) = X"57" and ((dis_sd = '0' and dis_zc = '0') or mgr = '1') else '0';  -- Z-Controller data
    sel_77   <= '1' when cpu_a(7 downto 0) = X"77" and ((dis_sd = '0' and dis_zc = '0') or mgr = '1') else '0';  -- Z-Controller control
    sel_mouse <= '1' when cpu_a(7 downto 0) = X"DF" and dis_mouse = '0' else '0';       -- Kempston mouse (#xADF/#xBDF/#xFDF)
@@ -1134,6 +1154,7 @@ begin
             cmos_do                             when sel_bff7 = '1' else
             gs_zx_do                            when sel_gs = '1' else
             uart_do                             when sel_uart = '1' else
+            i_BUS_DI                            when ext_act = '1' else   -- a card on the expansion bus
             (others => '1');
 
    ulap_rd <= ulap_pal(to_integer(unsigned(ulap_reg(5 downto 0))));
@@ -1229,7 +1250,7 @@ begin
             end if;
             -- Covox #FB = A + D; Soundrive 1.05: #1F A, #0F B (left), #4F C, #5F D (right);
             -- Profi Covox: #3F A (left), #5F D (right)
-            if dos = '0' and dis_covox = '0' then
+            if dosx = '0' and dis_covox = '0' then
             case cpu_a(7 downto 0) is
                when X"FB"  => dac_a <= unsigned(cpu_do); dac_d <= unsigned(cpu_do);
                when X"1F"  => dac_a <= unsigned(cpu_do);
@@ -1246,7 +1267,7 @@ begin
             if cpu_a(7 downto 0) = X"33" then
                gs_33_wr <= '1';
             end if;
-            if cpu_a(7 downto 0) = X"FF" and dos = '0' and dis_saa = '0' then   -- SAA1099: #1FF address, #FF data
+            if cpu_a(7 downto 0) = X"FF" and dosx = '0' and dis_saa = '0' then   -- SAA1099: #1FF address, #FF data
                saa_wr <= '1';
                saa_a0 <= cpu_a(8);
             end if;
@@ -1408,10 +1429,11 @@ begin
    -- #0B SCANDBLCTRL bits 7:6 cpu speed 00 3.5, 01 7, 10 (11) 14 MHz; 5:0 kept only
    -- #0E DEVOPTIONS  1 = off: 0 AY, 1 TurboSound (2nd AY), 2 #7FFD paging, 7 SD card
    --                 (DivMMC and Z-Controller); 6..3 kept only
-   -- #0F DEVOPTS2    1 = off: 0 ULA+, 3 Covox / Soundrive; others kept only
+   -- #0F DEVOPTS2    1 = off: 0 ULA+, 3 Covox / Soundrive; 7: 1 = the expansion bus on; others kept only
    -- #E0 mode        0 TR-DOS mode (takes effect at the next reset), 1 128K only,
    --                 2 TR-DOS mode at power-up (stored instead of bit 0),
    --                 4:3 cpu speed after a reset (stored; 00 3.5, 01 7, 10 14 MHz);
+   --                 5 mode OFF (no DivMMC, no Beta 128: for external ones), 6 the same at power-up;
    --                 writing bit 7 = 1 resets the machine
    -- #E1 devices     1 = off: 0 General Sound, 1 SAA1099, 2 Kempston mouse,
    --                 3 Kempston joystick, 4 Z-Controller; 6 AY stereo ACB (0 ABC), 7 AY mono
@@ -1429,7 +1451,7 @@ begin
    -- #FF COREID      a 16 byte string, read #FD3B again and again (writing #FC3B restarts)
    -- All registers are kept over resets (as the F6/F7 modes).
 
-   cfg_store <= "00" & cfg_dev2(3) & cfg_dev2(0) & mem128 & cfg_boot_trd & cfg_speed_def & cfg_ks1 & cfg_dev & X"4B";
+   cfg_store <= cfg_boot_off & cfg_dev2(7) & cfg_dev2(3) & cfg_dev2(0) & mem128 & cfg_boot_trd & cfg_speed_def & cfg_ks1 & cfg_dev & X"4B";
 
    dis_ay    <= cfg_dev(0);
    dis_ts    <= cfg_dev(1);
@@ -1447,7 +1469,7 @@ begin
              cpu_speed_req & cfg_scan                when cfg_idx = X"0B" else
              cfg_dev                                 when cfg_idx = X"0E" else
              cfg_dev2                                when cfg_idx = X"0F" else
-             "000" & cfg_speed_def & cfg_boot_trd & mem128 & trdos_en when cfg_idx = X"E0" else
+             '0' & cfg_boot_off & disk_off & cfg_speed_def & cfg_boot_trd & mem128 & trdos_en when cfg_idx = X"E0" else
              cfg_ks1                                 when cfg_idx = X"E1" else
              cfg_joy                                 when cfg_idx = X"E3" else
              cfg_kja                                 when cfg_idx = X"E4" else
@@ -1474,6 +1496,7 @@ begin
                when X"0F" => cfg_dev2 <= cfg_wd;
                when X"E1" => cfg_ks1 <= cfg_wd;
                when X"E0" => cfg_boot_trd <= cfg_wd(2);
+                             cfg_boot_off <= cfg_wd(6);
                              if cfg_wd(4 downto 3) = "00" then cfg_speed_def <= "00";
                              elsif cfg_wd(4 downto 3) = "01" then cfg_speed_def <= "01";
                              else cfg_speed_def <= "10";
@@ -1524,7 +1547,9 @@ begin
                cfg_ks1 <= rtc_cfg(23 downto 16);
                cfg_dev2(0) <= rtc_cfg(28);
                cfg_dev2(3) <= rtc_cfg(29);
+               cfg_dev2(7) <= rtc_cfg(30);
                cfg_boot_trd <= rtc_cfg(26);
+               cfg_boot_off <= rtc_cfg(31);
                cfg_speed_def <= rtc_cfg(25 downto 24);
             end if;
          end if;
@@ -1579,7 +1604,7 @@ begin
    process (i_CLK_28)
    begin
       if falling_edge(i_CLK_28) then
-         if reset = '1' or trdos_en = '0' then
+         if reset = '1' or trdos_en = '0' or disk_off = '1' then
             dos <= '0';
          elsif cpu_m1_n = '0' and cpu_mreq_n = '1' and cpu_iorq_n = '1' then
             -- only from the 48K ROM itself: esxDOS runs code from DivMMC RAM at #2000-#3FFF
@@ -1623,7 +1648,7 @@ begin
       i_cpu_m1_n           => cpu_m1_n,
 
       i_en                 => '1',
-      i_automap_reset      => trdos_en,          -- TR-DOS mode: no automap at all (esxDOS and TR-DOS share entry points)
+      i_automap_reset      => trdos_en or disk_off,       -- TR-DOS mode: no automap at all (esxDOS and TR-DOS share entry points)
       i_automap_active     => '1',               -- #0000-#3FFF is always ROM here
       i_automap_rom3_active=> rom3_active,       -- 48K BASIC ROM paged in (not TR-DOS)
       i_retn_seen          => retn_seen,
@@ -1655,6 +1680,7 @@ begin
    begin
       if rising_edge(i_CLK_28) then
          nmi_btn_d <= i_SPKEY_BUTTONS(1);
+         ext_nmi_d <= i_BUS_NMI_n;
          divmmc_button <= '0';
          -- M1 alone (pressed and released with no digit = no function key) calls the manager
          m1_btn_d <= i_SPKEY_BUTTONS(0);
@@ -1680,6 +1706,9 @@ begin
             mgr_pend <= '0';
          elsif i_SPKEY_BUTTONS(1) = '1' and nmi_btn_d = '0' and divmmc_nmi_hold = '0' and nmi_cnt = 0 and mgr = '0' then
             divmmc_button <= '1';
+            cpu_nmi_n <= '0';
+            nmi_cnt <= 1023;
+         elsif ext_act = '1' and i_BUS_NMI_n = '0' and ext_nmi_d = '1' and nmi_cnt = 0 then
             cpu_nmi_n <= '0';
             nmi_cnt <= 1023;
          elsif i_SPKEY_BUTTONS(0) = '0' and m1_btn_d = '1' and m1_used = '0' and divmmc_nmi_hold = '0' and nmi_cnt = 0
@@ -1765,7 +1794,7 @@ begin
       psg_d_i           => ts_di,
       psg_d_o_reg_i     => '0',
       psg_d_o           => psg_do,
-      port_a_i          => esp_rx & "1111111",   -- the AY-UART: Rx in bit 7
+      port_a_i          => ay_pa_i,              -- the AY-UART: Rx in bit 7
       port_a_o          => ay_pa_o,              -- Tx in bit 3 (when R7 bit 6 = 1)
       port_a_oe         => ay_pa_oe,
       mono_mode_i       => (others => cfg_ks1(7)),   -- #E1 bit 7: mono
@@ -1824,16 +1853,19 @@ begin
             reset_soft <= (i_SPKEY_FUNCTION(4) and not fkey_d(4))   -- F4: reset
                        or (i_SPKEY_FUNCTION(7) and not fkey_d(7))   -- F7: other mode, then reset
                        or (cfg_wr and cfg_wd(7) and bool2sl(cfg_idx = X"E0"))   -- #E0 bit 7: reset
-                       or (cfg_apply and bool2sl(rtc_cfg(7 downto 0) = X"4B") and (rtc_cfg(26) xor trdos_en));  -- saved mode
+                       or (cfg_apply and bool2sl(rtc_cfg(7 downto 0) = X"4B") and ((rtc_cfg(26) xor trdos_en) or (rtc_cfg(31) xor disk_off)));  -- saved mode
          end if;
          if cfg_wr = '1' and cfg_idx = X"E0" then
             trdos_en <= cfg_wd(0);
+            disk_off <= cfg_wd(5);
          elsif cfg_apply = '1' and rtc_cfg(7 downto 0) = X"4B" then
             trdos_en <= rtc_cfg(26);
+            disk_off <= rtc_cfg(31);
          end if;
          -- the mode is not reset (power-up: esxDOS), so the F7 reset starts in the new one
          if i_SPKEY_FUNCTION(7) = '1' and fkey_d(7) = '0' then
-            trdos_en <= not trdos_en;
+            trdos_en <= not trdos_en and not disk_off;   -- from OFF: esxDOS
+            disk_off <= '0';
          end if;
          -- F6: 128K only (#7FFD bits 7:6 ignored, as #EFF7 bit 2) for 128K programs
          -- that write garbage there; no reset, takes effect at once
@@ -1906,7 +1938,14 @@ begin
    o_SPI_SCK <= spi_sck;
    o_SPI_MOSI <= spi_mosi;
 
-   o_UART0_TX <= esp_tx and (ay_pa_o(3) or not ay_pa_oe);   -- both idle high
+   ay_uart_on: if g_ay_uart generate
+      ay_pa_i <= esp_rx & "1111111";
+      o_UART0_TX <= esp_tx and (ay_pa_o(3) or not ay_pa_oe);   -- both idle high
+   end generate;
+   ay_uart_off: if not g_ay_uart generate
+      ay_pa_i <= (others => '1');
+      o_UART0_TX <= esp_tx;
+   end generate;
    o_UART0_RTR_n <= '0';
 
    o_VIDEO_50_60 <= '0';
@@ -1916,22 +1955,83 @@ begin
    o_MACHINE_TIMING <= "100";      -- Pentagon (hdmi_pll frame rate)
    o_HDMI_RESET <= '0';
 
-   o_BUS_ADDR <= (others => '0');
-   o_BUS_DO <= (others => '0');
-   o_BUS_MREQ_n <= '1';
-   o_BUS_IORQ_n <= '1';
-   o_BUS_RD_n <= '1';
-   o_BUS_WR_n <= '1';
-   o_BUS_M1_n <= '1';
-   o_BUS_INT_n <= '1';
+   ------------------------------------------------------------
+   -- EXPANSION BUS
+   ------------------------------------------------------------
+   -- The cards see every cycle of the program, none of the manager. A port of
+   -- the core answers itself, all others are read from the bus; ROMCS replaces
+   -- #0000-#3FFF. No bus masters (BUSRQ) and no interrupt vectors yet.
+   -- In turbo only the cycles of the cards are stretched, to ~3.5 MHz length.
+
+   dosx <= dos or ext_dos;
+
+   expbus_on: if g_expbus generate
+
+      process (i_CLK_28)
+      begin
+         if rising_edge(i_CLK_28) then
+            if cpu_mreq_n = '1' and cpu_iorq_n = '1' then
+               ext_en <= cfg_dev2(7);
+               ext_cnt <= (others => '0');
+            elsif ext_cnt(4) = '0' then
+               ext_cnt <= ext_cnt + 1;
+            end if;
+            if cpu_m1_n = '0' and cpu_mreq_n = '0' and cpu_rd_n = '0' then
+               ext_dos <= ext_rom;
+            end if;
+         end if;
+      end process;
+
+      ext_act <= ext_en and not mgr;
+      ext_rom <= ext_act and i_BUS_ROMCS_n and not cpu_a(15) and not cpu_a(14);
+
+      io_int <= sel_mgr or sel_wd or sel_fc3b or sel_fd3b or sel_fe or sel_fffd or sel_kemp or sel_kemp2 or sel_e3
+                or spi_sel or sel_77 or sel_mouse or sel_103b or sel_113b or sel_ff3b or sel_bff7 or sel_gs or sel_uart;
+
+      ext_wait_n <= '0' when ext_act = '1' and cpu_speed /= "00" and ext_cnt(4) = '0'
+                             and ((cpu_iorq_n = '0' and cpu_m1_n = '1' and io_int = '0')
+                                  or (cpu_mreq_n = '0' and cpu_rd_n = '0' and ext_rom = '1')) else '1';
+
+      int_n <= cpu_int_n and (i_BUS_INT_n or not ext_act);
+
+      o_BUS_ADDR   <= cpu_a;
+      o_BUS_DO     <= cpu_do;
+      o_BUS_MREQ_n <= cpu_mreq_n or not ext_act;
+      o_BUS_IORQ_n <= cpu_iorq_n or not ext_act;
+      o_BUS_RD_n   <= cpu_rd_n or not ext_act;
+      o_BUS_WR_n   <= cpu_wr_n or not ext_act;
+      o_BUS_M1_n   <= cpu_m1_n or not ext_act;
+      o_BUS_RFSH_n <= cpu_rfsh_n or not ext_act;
+      o_BUS_HALT_n <= cpu_halt_n or not ext_act;
+      o_BUS_INT_n  <= cpu_int_n;
+      o_BUS_EN     <= ext_en;
+
+   end generate;
+
+   expbus_off: if not g_expbus generate
+      ext_dos <= '0';
+      ext_act <= '0';
+      ext_rom <= '0';
+      ext_wait_n <= '1';
+      int_n <= cpu_int_n;
+      o_BUS_ADDR <= (others => '0');
+      o_BUS_DO <= (others => '0');
+      o_BUS_MREQ_n <= '1';
+      o_BUS_IORQ_n <= '1';
+      o_BUS_RD_n <= '1';
+      o_BUS_WR_n <= '1';
+      o_BUS_M1_n <= '1';
+      o_BUS_INT_n <= '1';
+      o_BUS_HALT_n <= '1';
+      o_BUS_RFSH_n <= '1';
+      o_BUS_EN <= '0';
+   end generate;
+
    o_BUS_BUSAK_n <= '1';
-   o_BUS_HALT_n <= '1';
-   o_BUS_RFSH_n <= '1';
    o_BUS_IEO <= '1';
    o_BUS_P3_MTR_n <= '1';
    o_BUS_P3_DRD_n <= '1';
    o_BUS_P3_DWR_n <= '1';
-   o_BUS_EN <= '0';
    o_BUS_CLKEN <= '0';
    o_BUS_NMI_DEBOUNCE_DISABLE <= '0';
 

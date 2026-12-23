@@ -16,6 +16,7 @@
 #     SPEED=1|2            press F8 once (7 MHz) or twice (14 MHz) after reset
 #     TRDOS=1              press F7 during reset (TR-DOS mode)
 #     MGR=build/mgr.rom    manager ROM at page 7;  M1=N  press M1 at frame N, B (back) later, check the return
+#     EXPBUS=1             the expansion bus with a test card (tools/sim_expbus.sh)
 #     ESP_LOOP=1           the ESP UART Tx wired back to its Rx (tools/sim_esp.sh)
 #
 # Output in build/sim-pentagon/: frame.txt (pixel dump), frame.png,
@@ -53,6 +54,7 @@ EXTRA=()
 [ -n "${TRDOS:-}" ] && EXTRA+=(-gg_trdos=true)
 [ -n "${MGR:-}" ] && EXTRA+=(-gg_mgr_file="$MGR")
 [ -n "${M1:-}" ] && EXTRA+=(-gg_m1_frame="$M1")
+[ -n "${EXPBUS:-}" ] && EXTRA+=(-gg_expbus=true)
 [ -n "${ESP_LOOP:-}" ] && EXTRA+=(-gg_esp_loop=true)
 [ -n "${TRACE:-}" ] && EXTRA+=(-gg_trace_from="${TRACE%-*}" -gg_trace_to="${TRACE#*-}" -gg_trace_file="$W/trace.txt")
 "$GHDL" -r "${OPTS[@]}" --workdir="$W" tb_machine_pentagon --assert-level=error --ieee-asserts=disable \

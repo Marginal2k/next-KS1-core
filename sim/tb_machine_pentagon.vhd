@@ -42,6 +42,7 @@ entity tb_machine_pentagon is
       g_trdos      : boolean := false;    -- F7 during reset: TR-DOS mode
       g_mgr_file   : string  := "";       -- 16K manager ROM (mgr.rom) at page 7
       g_m1_frame   : natural := 0;        -- M1 pressed at this frame, B (back) 8 frames later; checks (0 = off)
+      g_expbus     : boolean := false;    -- the expansion bus with a test card (tools/sim_expbus.sh)
       g_esp_loop   : boolean := false;    -- the ESP UART Tx wired back to its Rx (tools/sim_esp.sh)
       -- memory access trace: frames g_trace_from .. g_trace_to (0 = off)
       g_trace_file : string  := "build/sim-pentagon/trace.txt";
@@ -71,6 +72,13 @@ architecture sim of tb_machine_pentagon is
    signal space_key  : boolean := false;
    signal kbd_row    : std_logic_vector(7 downto 0);
    signal kbd_col    : std_logic_vector(4 downto 0) := (others => '1');
+
+   signal x_a        : std_logic_vector(15 downto 0);      -- expansion bus and its test card
+   signal x_do, x_di, x_di_q : std_logic_vector(7 downto 0) := X"FF";
+   signal x_mreq_n, x_iorq_n, x_rd_n, x_wr_n, x_m1_n, x_en : std_logic;
+   signal x_wait, x_wait_q : std_logic := '1';
+   signal x_romcs, x_romcs_q : std_logic := '0';
+   signal x_int, x_int_q, x_nmi, x_nmi_q : std_logic := '1';
 
    signal rgb        : std_logic_vector(8 downto 0);
    signal vs_n, hs_n, bk_n : std_logic;
@@ -265,6 +273,65 @@ begin
       end loop;
    end process;
 
+   -- Test card: port #A7 a byte latch, #AF bit 0 = its ROM (each byte = address
+   -- low xor #5A) at #0000-#3FFF, bit 1 = INT until acknowledged, bit 2 = NMI,
+   -- bit 3 = a Beta 128: its ROM from a fetch of #3Dxx to one in RAM, #1F = #5E then; #B7 read = #C3 after ~3 us of WAIT. The pins
+   -- are registered once each way, as in ks1_top; IORQ pulses are measured.
+
+   card : if g_expbus generate
+      process (clk28)
+         variable latch : std_logic_vector(7 downto 0) := X"00";
+         variable rom_on, beta, bdos : std_logic := '0';
+         variable a : std_logic_vector(15 downto 0);
+         variable d : std_logic_vector(7 downto 0);
+         variable mreq_n, iorq_n, rd_n, wr_n, m1_n : std_logic := '1';
+         variable w, len, minlen : natural := 0;
+      begin
+         if rising_edge(clk28) then
+            x_int_q <= x_int; x_nmi_q <= x_nmi;
+            if iorq_n = '0' and m1_n = '0' then x_int <= '1'; end if;
+            x_di_q <= x_di; x_wait_q <= x_wait; x_romcs_q <= x_romcs;
+            x_di <= X"FF"; x_wait <= '1';
+            if iorq_n = '0' and m1_n = '1' then
+               len := len + 1;
+               if wr_n = '0' and a(7 downto 0) = X"A7" then latch := d; end if;
+               if wr_n = '0' and a(7 downto 0) = X"AF" then rom_on := d(0); x_int <= not d(1); x_nmi <= not d(2); beta := d(3); end if;
+               if rd_n = '0' and a(7 downto 0) = X"1F" and bdos = '1' then x_di <= X"5E"; end if;
+               if rd_n = '0' and a(7 downto 0) = X"A7" then x_di <= latch; end if;
+               if rd_n = '0' and a(7 downto 0) = X"B7" then
+                  if w < 84 then w := w + 1; x_wait <= '0'; else x_di <= X"C3"; end if;
+               end if;
+            else
+               if len /= 0 and a(7 downto 0) = X"A7" and (minlen = 0 or len < minlen) then
+                  minlen := len;
+                  report "EXPBUS: port #A7 cycle " & integer'image(len) & " x 36 ns";
+               end if;
+               len := 0; w := 0;
+            end if;
+            x_romcs <= '0';
+            if rom_on = '1' and a(15 downto 14) = "00" and mreq_n = '0' then
+               x_romcs <= '1';
+               if rd_n = '0' then x_di <= a(7 downto 0) xor X"5A"; end if;
+            end if;
+            if m1_n = '0' and mreq_n = '0' then
+               if a(15 downto 8) = X"3D" and beta = '1' then bdos := '1';
+               elsif a(15 downto 14) /= "00" then bdos := '0'; end if;
+            end if;
+            if bdos = '1' and a(15 downto 14) = "00" and mreq_n = '0' then
+               x_romcs <= '1';
+               if rd_n = '0' then
+                  case a(1 downto 0) is            -- #3D00: IN A,(#1F) : RET
+                     when "00" => x_di <= X"DB";
+                     when "01" => x_di <= X"1F";
+                     when others => x_di <= X"C9";
+                  end case;
+               end if;
+            end if;
+            a := x_a; d := x_do; mreq_n := x_mreq_n; iorq_n := x_iorq_n; rd_n := x_rd_n; wr_n := x_wr_n; m1_n := x_m1_n;
+         end if;
+      end process;
+   end generate;
+
    dut : entity work.machine
    generic map
    (
@@ -279,6 +346,7 @@ begin
       g_esx_page    => g_esx_page,
       g_div_page    => g_div_page,
       g_gsram_bits  => g_gs_bits,
+      g_expbus      => g_expbus,
       g_boot_call   => g_mgr_file /= ""      -- the power-up manager call needs mgr.rom
    )
    port map
@@ -308,12 +376,12 @@ begin
       o_RAM_A_ADDR_21 => open, o_RAM_A_ADDR => a_addr, o_RAM_A_REQ => a_req, o_RAM_A_RD_n => a_rd_n,
       i_RAM_A_DI => a_dat, o_RAM_A_DO => a_do,
       o_RAM_B_ADDR => b_addr, o_RAM_B_REQ_T => b_req_t, i_RAM_B_DI => b_dat,
-      o_BUS_ADDR => open, i_BUS_DI => (others => '1'), o_BUS_DO => open, o_BUS_MREQ_n => open, o_BUS_IORQ_n => open,
-      o_BUS_RD_n => open, o_BUS_WR_n => open, o_BUS_M1_n => open, i_BUS_WAIT_n => '1', i_BUS_NMI_n => '1',
-      i_BUS_INT_n => '1', o_BUS_INT_n => open, i_BUS_BUSREQ_n => '1', o_BUS_BUSAK_n => open, o_BUS_HALT_n => open,
-      o_BUS_RFSH_n => open, o_BUS_IEO => open, i_BUS_ROMCS_n => '0', i_BUS_IORQULA_n => '0',
+      o_BUS_ADDR => x_a, i_BUS_DI => x_di_q, o_BUS_DO => x_do, o_BUS_MREQ_n => x_mreq_n, o_BUS_IORQ_n => x_iorq_n,
+      o_BUS_RD_n => x_rd_n, o_BUS_WR_n => x_wr_n, o_BUS_M1_n => x_m1_n, i_BUS_WAIT_n => x_wait_q, i_BUS_NMI_n => x_nmi_q,
+      i_BUS_INT_n => x_int_q, o_BUS_INT_n => open, i_BUS_BUSREQ_n => '1', o_BUS_BUSAK_n => open, o_BUS_HALT_n => open,
+      o_BUS_RFSH_n => open, o_BUS_IEO => open, i_BUS_ROMCS_n => x_romcs_q, i_BUS_IORQULA_n => '0',
       o_BUS_P3_MTR_n => open, o_BUS_P3_DRD_n => open, o_BUS_P3_DWR_n => open,
-      o_BUS_EN => open, o_BUS_CLKEN => open, o_BUS_NMI_DEBOUNCE_DISABLE => open,
+      o_BUS_EN => x_en, o_BUS_CLKEN => open, o_BUS_NMI_DEBOUNCE_DISABLE => open,
       i_ESP_GPIO_20 => (others => '0'), o_ESP_GPIO_0 => open, o_ESP_GPIO_0_EN => open,
       i_GPIO => gpio_in, o_GPIO => gpio_out, o_GPIO_EN => open,   -- Pi UART looped back (15 -> 14)
       o_XDNA_LOAD => open, o_XDNA_SHIFT => open, i_XDNA_DO => '0',

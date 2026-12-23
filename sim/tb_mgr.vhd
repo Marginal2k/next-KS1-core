@@ -160,6 +160,17 @@ architecture sim of tb_mgr is
       (860, 40, 1, 1),       -- S: save
       (940, 40, 7, 4)        -- B: back
    );
+   constant c_keys10 : keys_t := (   -- the mode in the menu: TR-DOS, OFF, esxDOS
+      (200, 60, 5, 1),       -- O
+      (330, 60, 5, 1),       -- O
+      (460, 60, 5, 1)        -- O
+   );
+   constant c_keys11 : keys_t := (   -- Settings: the mode at power-up, then the expansion bus
+      (200, 40, 1, 1),       -- S: settings
+      (360, 60, 6, 0),       -- ENTER: TR-DOS
+      (490, 60, 6, 0),       -- ENTER: OFF
+      (620, 60, 0, 2)        -- X: the expansion bus on
+   );
    constant c_keys4 : keys_t := (    -- README screenshots (SHOWCASE=1 card) and joystick rules
       (200, 40, 7, 0),       -- SPACE: the browser
       (500, 40, 6, 0),       -- ENTER: into GAMES
@@ -574,6 +585,10 @@ begin
             keys(c_keys7, t);
          elsif g_script = 9 then
             keys(c_keys9, t);
+         elsif g_script = 10 then
+            keys(c_keys10, t);
+         elsif g_script = 11 then
+            keys(c_keys11, t);
          elsif g_script = 6 then
             keys(c_keys6, t);
          else
