@@ -1,5 +1,10 @@
 # next-KS1-core — Pentagon 512 для ZX Spectrum Next KS1
 
+<p>
+  <a href="https://pay.cloudtips.ru/p/8c2ecee0"><img src="https://img.shields.io/badge/%D0%9F%D0%BE%D0%B4%D0%B4%D0%B5%D1%80%D0%B6%D0%B0%D1%82%D1%8C%20%D0%BD%D0%B0%20CloudTips-%D0%BA%D0%B0%D1%80%D1%82%D1%8B%20%D0%A0%D0%A4-1E88E5?style=social&amp;logo=githubsponsors" alt="Поддержать на CloudTips (карты РФ)" height="20"></a>
+  <a href="https://ko-fi.com/marginal2k"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi" height="20"></a>
+</p>
+
 *Pentagon 512 alternative core for the ZX Spectrum Next KS1 (issue 2): General Sound, TurboSound,
 SAA1099, esxDOS or real TR-DOS with disk images, ULA+, turbo 7/14 MHz and an M1 manager with an SD card
 browser, settings and joystick-to-key mapping.*
@@ -184,3 +189,5 @@ TR-DOS с образами TRD/SCL/FDI/UDI/TD0 прямо с SD-карты — �
 и др.), MiSTer (T80, SAA1099 — Sorgelig и др.) и других авторов; полный список, откуда что взято и на что
 смотрели — [CREDITS.md](CREDITS.md). Лицензия — GPLv3 ([LICENSE](LICENSE)); HDMI-модули Алексея Спиркова —
 только для некоммерческого использования.
+
+Проект бесплатный, донат добровольный: сборки одинаковые для всех.
