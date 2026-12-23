@@ -1,0 +1,30 @@
+# Board shell sources (KS1 / issue 2). One "<lang> <path from repo root>" per line.
+# The top file is substituted per variant by tools/build.sh (g_video_inc).
+verilog rtl/board/next/pll/S6/system_pll.v
+verilog rtl/board/next/pll/S6/system_pll_reduced.v
+verilog rtl/board/next/pll/S6/drp_pll.v
+verilog rtl/board/next/pll/S6/drp_pll_reduced.v
+vhdl    rtl/board/next/pll/S6/drp_dcm.vhd
+vhdl    rtl/board/next/pll/S6/hdmi_pll.vhd
+vhdl    rtl/board/next/misc/flashboot.vhd
+vhdl    rtl/board/next/misc/debounce.vhd
+vhdl    rtl/board/next/misc/symmetric_relaxation.vhd
+vhdl    rtl/board/next/misc/asymmetrical_debounce.vhd
+vhdl    rtl/board/next/audio/dac.vhd
+vhdl    rtl/board/next/ram/dpram2.vhd
+vhdl    rtl/board/next/video/vga/scan_convert.vhd
+vhdl    rtl/board/next/video/hdmi/hdmi_frame.vhd
+vhdl    rtl/board/next/video/hdmi/hdmidelay.vhd
+verilog rtl/board/next/video/hdmi/hdmidataencoder.v
+vhdl    rtl/board/next/video/hdmi/encoder.vhd
+vhdl    rtl/board/next/video/hdmi/hdmi.vhd
+vhdl    rtl/board/next/video/hdmi/xilinx/hdmi_out_xilinx_s6.vhd
+vhdl    rtl/board/next/input/md6_joystick_connector_x2.vhd
+verilog rtl/board/next/input/ps2_mouse.v
+vhdl    rtl/board/next/input/keyboard/keymaps.vhd
+vhdl    rtl/board/next/input/keyboard/ps2_iobase.vhd
+vhdl    rtl/board/next/input/keyboard/ps2_keyb.vhd
+vhdl    rtl/board/next/input/membrane/emu_fnkeys.vhd
+vhdl    rtl/board/next/input/membrane/membrane.vhd
+vhdl    rtl/board/next/input/membrane/membrane_stick.vhd
+# keyjoy_sdpram_64_6 is a CoreGen netlist: rtl/board/next/ipcore/keyjoy_sdpram_64_6.ngc (black box, linked by ngdbuild -sd)

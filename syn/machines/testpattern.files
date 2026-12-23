@@ -1,0 +1,3 @@
+# Stage-0 test machine: Pentagon timing, ZX screen from SRAM, keys/beep/F1.
+vhdl    rtl/board/next/video/zxula_timing.vhd
+vhdl    rtl/machine/machine_testpattern.vhd

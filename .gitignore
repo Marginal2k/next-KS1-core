@@ -1,0 +1,23 @@
+# reference clones (see ANALYSIS.md)
+ref/
+# ISE build output
+build/
+_ngo/
+*.ngc
+!rtl/board/next/ipcore/*.ngc
+xst/
+*.bak
+__pycache__/
+# local tool config (paths on this PC)
+.mcp.json
+# not ours to distribute (see CREDITS.md): GS ROMs, disk images
+sdcard/machines/pentagon/gs*.rom
+sdcard/machines/pentagon/pentagon.rom
+sdcard/machines/pentagon/esxmmc.bin
+/rom/
+sdcard/trd/
+*.trd
+*.scl
+*.fdi
+*.udi
+*.td0

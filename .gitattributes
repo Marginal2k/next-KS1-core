@@ -1,0 +1,6 @@
+# keep LF everywhere (the shell scripts run in WSL/Linux)
+* text=auto eol=lf
+*.bit binary
+*.rom binary
+*.scr binary
+*.ngc binary

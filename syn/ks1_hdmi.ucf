@@ -1,0 +1,31 @@
+# next-KS1-core: derived from zxnext_pins_issue2.ucf (ZX Spectrum Next FPGA, GPLv3,
+# commit b047011d82bf3086f2b7db76451c6254506f5fe8). Split into common + variant files.
+# VARIANT HDMI: g_video_inc = "10" (HDMI only)
+
+# (2) g_video_inc = "10" ; HDMI ONLY
+
+NET "CLK_14" TNM_NET = "CLK_14" | KEEP |S;
+NET "CLK_7" TNM_NET = "CLK_7" | KEEP | S;
+
+TIMESPEC "TS_CLK_14" = PERIOD "CLK_14" TS_CLK_28*2;
+TIMESPEC "TS_CLK_7" = PERIOD "CLK_7" TS_CLK_28*4;
+
+# (3) g_video_inc = "1X" ; HDMI ONLY OR VGA+HDMI
+
+NET "CLK_HDMI" TNM_NET = "CLK_HDMI" | S;
+NET "CLK_HDMIx5" TNM_NET = "CLK_HDMIx5" | S;
+NET "CLK_HDMIx5_n" TNM_NET = "CLK_HDMIx5_n" | S;
+
+TIMESPEC "TS_CLK_HDMI" = PERIOD "CLK_HDMI" 35 ns;
+TIMESPEC "TS_CLK_HDMIx5" = PERIOD "CLK_HDMIx5" TS_CLK_HDMI/5;
+TIMESPEC "TS_CLK_HDMIx5_n" = PERIOD "CLK_HDMIx5_n" TS_CLK_HDMI/5 PHASE + 3.5 ns;
+
+################################################################################
+# KS1 additions (not in the Next UCF)
+################################################################################
+
+# reset_poweron (CLK_28) -> SSTEP of the system PLL, which resamples it with a
+# 4-stage shift register on CLK_50 (sstep_int) before driving the DRP state
+# machine. It is a one-shot request crossing clock domains, not a timed path.
+INST "gen_clksys_0.CLKSYS_PLL_REDUCED/*sstep_int*" TNM = "TNM_sstep_sync";
+TIMESPEC "TS_sstep_cdc" = FROM "CLK_28" TO "TNM_sstep_sync" TIG;

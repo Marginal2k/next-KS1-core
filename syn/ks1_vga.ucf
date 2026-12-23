@@ -1,0 +1,26 @@
+# next-KS1-core: derived from zxnext_pins_issue2.ucf (ZX Spectrum Next FPGA, GPLv3,
+# commit b047011d82bf3086f2b7db76451c6254506f5fe8). Split into common + variant files.
+# VARIANT VGA: g_video_inc = "01" (VGA only)
+
+# (1) g_video_inc = "X1" ; VGA ONLY OR VGA+HDMI
+
+NET "CLK_14" KEEP | S | PERIOD = 60 ns;
+NET "CLK_7" KEEP | S | PERIOD = 120 ns;
+NET "clk_3m5_cont" KEEP | S | PERIOD = 240 ns;
+
+################################################################################
+# KS1 additions (not in the Next UCF)
+################################################################################
+
+# reset_poweron (CLK_28) -> SSTEP of the system PLL, which resamples it with a
+# 4-stage shift register on CLK_50 (sstep_int) before driving the DRP state
+# machine. It is a one-shot request crossing clock domains, not a timed path.
+INST "gen_clksys_1.CLKSYS_PLL/*sstep_int*" TNM = "TNM_sstep_sync";
+TIMESPEC "TS_sstep_cdc" = FROM "CLK_28" TO "TNM_sstep_sync" TIG;
+
+# BUFG_CLK50 drives the PLL's DRP clock (DCLK). MAP reports "Unroutable Placement"
+# unless that BUFGMUX is in the top half of the chip: BUFGMUX_X3Y13 failed, the
+# builds that routed had it at BUFGMUX_X2Y1..X2Y4 with the PLL at PLL_ADV_X0Y1.
+# MAP picks these sites differently from design to design, so pin both.
+INST "gen_clksys_1.CLKSYS_PLL/PLL_ADV_inst" LOC = "PLL_ADV_X0Y1";
+INST "BUFG_CLK50" LOC = "BUFGMUX_X2Y1";
